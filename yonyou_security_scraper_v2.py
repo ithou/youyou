@@ -72,10 +72,18 @@ class AntiCrawlStrategy:
 
 
 class YonyouSecurityScraperV2:
-    def __init__(self, max_workers=5):
+    def __init__(self, max_workers=5, start_date=None, end_date=None):
+        """
+        初始化爬虫
+        :param max_workers: 并发线程数
+        :param start_date: 开始日期 (格式: YYYY-MM-DD)
+        :param end_date: 结束日期 (格式: YYYY-MM-DD)
+        """
         self.base_url = "https://security.yonyou.com"
         self.output_dir = "data"
         self.max_workers = max_workers
+        self.start_date = start_date or ""
+        self.end_date = end_date or ""
         self.yunxunjian_data = None
 
         # 反爬策略
@@ -239,7 +247,8 @@ class YonyouSecurityScraperV2:
         payload = {
             "pageNo": 1, "pageSize": 99999,
             "patchName": "", "versionsNumber": "",
-            "strTime": "", "endTime": "",
+            "strTime": self.start_date,
+            "endTime": self.end_date,
             "riskLevel": "", "productLine": ""
         }
 
@@ -351,6 +360,35 @@ class YonyouSecurityScraperV2:
 
         return result
 
+    def filter_by_date(self, records, date_field='publishTime'):
+        """按日期筛选记录"""
+        if not self.start_date and not self.end_date:
+            return records
+
+        filtered = []
+        for record in records:
+            pub_time = record.get(date_field)
+            if not pub_time:
+                continue
+
+            # 转换时间戳为日期字符串
+            if isinstance(pub_time, (int, float)):
+                if pub_time > 10000000000:
+                    pub_time = pub_time / 1000
+                pub_date = datetime.fromtimestamp(pub_time).strftime('%Y-%m-%d')
+            else:
+                pub_date = str(pub_time)[:10]
+
+            # 检查是否在范围内
+            if self.start_date and pub_date < self.start_date:
+                continue
+            if self.end_date and pub_date > self.end_date:
+                continue
+
+            filtered.append(record)
+
+        return filtered
+
     def process_notices(self):
         """多线程处理安全通告"""
         url = f"{self.base_url}/web-api/web/notice/page"
@@ -376,6 +414,10 @@ class YonyouSecurityScraperV2:
                 return []
 
             records = data.get('data', {}).get('list', [])
+
+            # 按日期筛选
+            records = self.filter_by_date(records, 'publishTime')
+
             total = len(records)
             if total == 0:
                 return []
@@ -469,7 +511,14 @@ class YonyouSecurityScraperV2:
         start_time = time.time()
         self.print_banner()
 
-        print(f"\n📋 配置: 并发线程={self.max_workers}, 输出目录={self.output_dir}/")
+        # 显示配置信息
+        time_range = ""
+        if self.start_date or self.end_date:
+            start_str = self.start_date or "最早"
+            end_str = self.end_date or "最新"
+            time_range = f", 时间范围={start_str} ~ {end_str}"
+
+        print(f"\n📋 配置: 并发线程={self.max_workers}, 输出目录={self.output_dir}/{time_range}")
         print("━" * 60)
 
         # 处理补丁
@@ -501,7 +550,13 @@ class YonyouSecurityScraperV2:
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='用友安全中心数据采集工具')
     parser.add_argument('-w', '--workers', type=int, default=5, help='并发线程数 (默认: 5)')
+    parser.add_argument('-s', '--start', type=str, default=None, help='开始日期 (格式: YYYY-MM-DD)')
+    parser.add_argument('-e', '--end', type=str, default=None, help='结束日期 (格式: YYYY-MM-DD)')
     args = parser.parse_args()
 
-    scraper = YonyouSecurityScraperV2(max_workers=args.workers)
+    scraper = YonyouSecurityScraperV2(
+        max_workers=args.workers,
+        start_date=args.start,
+        end_date=args.end
+    )
     scraper.run()
